@@ -64,7 +64,7 @@ void rt_fatal(const char *fmt, ...) {
            "%llu MiB", res / 1048576.0, prv / 1048576.0, used, total, (unsigned long long)com, (unsigned long long)com_lim);
     fflush(stdout);
     fflush(stderr);
-    _Exit(70);
+    plat_exit(70);   // fflush + _exit on Linux, ExitProcess on Windows; the PS5 title asks the shell to close it
 }
 
 static const RtModule *module_at(uint64_t pc) {
