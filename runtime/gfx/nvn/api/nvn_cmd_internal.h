@@ -40,3 +40,5 @@ uint64_t cmd_copy_touch(uint64_t handle, uint64_t now, const char *what);   // m
 uint64_t cmd_submit_next(void);                                             // the next submission's number
 void cmd_copies_claim_async(const uint64_t *handles, uint64_t *out, int n, uint64_t now);
 void cmd_copy_set_deferred(uint64_t handle, int some);
+// every live copy and zombie still named by a queued submission, for the texture pin sweep (nvn_api_cmd.c)
+void cmd_copies_each_pin_src(void (*fn)(const uint8_t *p, uint64_t bytes));

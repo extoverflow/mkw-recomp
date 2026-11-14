@@ -144,30 +144,37 @@ void cmd_copy_view(view_t *dst, uint8_t *has, const NVNtextureView *v) {
 // ---------- texture pins
 // Recordings refer to textures by pointer, but the game may finalize or reuse an NVNtexture after recording and before
 // the submit (NVN itself captured only GPU state). Records therefore point at an immutable host copy per texture
-// initialization (tex_t.serial). The copies are kept for the whole run (MacNativeGames sweeps them for long sessions).
+// initialization (tex_t.serial). Kept for the whole run in the upstream port; on the PS5 they grew ~1.8 MiB a minute in
+// races (run 67's allocation trace: cmd_tex_pin, +9 MiB in 5 min), so they are swept as MacNativeGames does
+// (nvn_pin_sweep_point below).
+typedef struct { tex_t t; uint64_t last_pin, alive; } pin_t;   // t first: records hold (const tex_t *) pins
 static PlatMutex pin_lock = PLAT_MUTEX_INIT;
-static nvn_hmap pins = {.klen = 8};         // serial -> tex_t copy
+static nvn_hmap pins = {.klen = 8};         // serial -> pin_t
+static nvn_hmap pin_ptrs = {.klen = 8};     // pin_t address -> pin_t: marking by pointer without dereferencing one
 
 const tex_t *cmd_tex_pin(const NVNtexture *nt) {
     const tex_t *t = (const tex_t *)nt;
     if (!t) return NULL;
     uint64_t serial = t->serial;
     if (!serial) rt_fatal("nvn: a recording references the uninitialized texture object %p", (const void *)t);
+    uint64_t now = nvn_submit_count();
     plat_mutex_lock_shared(&pin_lock);
-    const tex_t *r = nvn_hm_get(&pins, &serial);
+    pin_t *r = nvn_hm_get(&pins, &serial);
+    if (r) __atomic_store_n(&r->last_pin, now, __ATOMIC_RELAXED);   // a recording in progress holds it
     plat_mutex_unlock_shared(&pin_lock);
-    if (r) return r;
+    if (r) return &r->t;
     plat_mutex_lock(&pin_lock);
     r = nvn_hm_get(&pins, &serial);
     if (!r) {
-        tex_t *copy = malloc(sizeof *copy);
-        if (!copy) rt_fatal("nvn: texture pin copy");
-        *copy = *t;
-        nvn_hm_put(&pins, &serial, copy);
-        r = copy;
+        r = malloc(sizeof *r);
+        if (!r) rt_fatal("nvn: texture pin copy");
+        r->t = *t, r->last_pin = now, r->alive = 0;
+        nvn_hm_put(&pins, &serial, r);
+        uint64_t key = (uintptr_t)r;
+        nvn_hm_put(&pin_ptrs, &key, r);
     }
     plat_mutex_unlock(&pin_lock);
-    return r;
+    return &r->t;
 }
 
 uint64_t cmd_pin_count(void) {
@@ -177,6 +184,101 @@ uint64_t cmd_pin_count(void) {
     return n;
 }
 
+// Pin sweep (MacNativeGames hle_nvn.c @ b75be8cf, lines 1066-1215, MIT, Copyright (c) 2026 jhaizhou): a mark-and-sweep
+// every PIN_SWEEP_SUBMITS, run where the replay just finished a submission (the replay state is that thread's). A pin
+// is alive when a live recording copy, a copy or clone a queued submission still reads (the zombies), or the replay's
+// render targets refer to it, or it was pinned in the last two windows (a recording in progress); it goes after two
+// sweeps in a row without a mark. Divergences: one whole walk per window instead of slices; pointers are marked through
+// pin_ptrs only (a record's texture pointer that is not a pin is ignored); MKW_PIN_SWEEP=0 turns it off.
+#define PIN_SWEEP_SUBMITS 600
+static uint64_t pin_sweep_id = 1, pins_freed, pin_sweeps;
+void vk_exec_pin_refs(void (*mark)(const void *)) __attribute__((weak));   // vk_exec.c: the targets the replay keeps
+
+static void pin_mark(const void *p) {   // pin_lock held
+    if (!p) return;
+    uint64_t key = (uintptr_t)p;
+    pin_t *r = nvn_hm_get(&pin_ptrs, &key);
+    if (r) r->alive = pin_sweep_id;
+}
+
+static void pin_mark_ops(const uint8_t *p, uint64_t bytes) {   // one recording, OP_BEGIN ... OP_END
+    for (uint64_t at = 0; at + sizeof(op_hdr) <= bytes;) {
+        op_hdr h;
+        memcpy(&h, p + at, sizeof h);
+        if (h.size < 8 || at + h.size > bytes) break;
+        const uint8_t *a = p + at + sizeof h;
+        switch (h.op) {
+        case OP_SET_RT: {
+            const p_set_rt *r = (const void *)a;
+            for (int i = 0; i < 8; i++) pin_mark(r->color[i]);
+            pin_mark(r->depth);
+            break;
+        }
+        case OP_COPY_B2T: case OP_COPY_T2B: pin_mark(((const p_copy_b2t *)(const void *)a)->tex); break;
+        case OP_CLEAR_TEX: pin_mark(((const p_clear_tex *)(const void *)a)->tex); break;
+        case OP_COPY_T2T: {
+            const p_copy_t2t *c = (const void *)a;
+            pin_mark(c->src), pin_mark(c->dst);
+            break;
+        }
+        default: break;
+        }
+        if (h.op == OP_END) break;
+        at += h.size;
+    }
+}
+
+static int pin_sweep_on(void) {
+    static int v = -1;
+    if (v < 0) {
+        const char *e = cfg_get("MKW_PIN_SWEEP");
+        v = !(e && !strcmp(e, "0"));
+        rt_log("nvn: texture pin sweep %s (MKW_PIN_SWEEP)", v ? "on" : "off: pins kept for the run");
+    }
+    return v;
+}
+
+void nvn_pin_sweep_point(void) {
+    static uint64_t next = PIN_SWEEP_SUBMITS;
+    uint64_t now = nvn_submit_count();
+    if (now < next || !pin_sweep_on()) return;
+    next = now + PIN_SWEEP_SUBMITS;
+    uint64_t t0 = plat_now_ns(), freed = 0, recent = 0;
+    plat_mutex_lock(&pin_lock);
+    pin_sweep_id++;
+    cmd_copies_each_pin_src(pin_mark_ops);   // every live copy and zombie a queued submission still reads
+    if (vk_exec_pin_refs) vk_exec_pin_refs(pin_mark);
+    uint64_t *gone = NULL;
+    uint32_t ngone = 0, cgone = 0;
+    for (uint32_t i = 0; i < pin_ptrs.cap; i++) {
+        pin_t *r = pin_ptrs.vals[i];
+        if (!r) continue;
+        if (__atomic_load_n(&r->last_pin, __ATOMIC_RELAXED) + 2 * PIN_SWEEP_SUBMITS > now) { r->alive = pin_sweep_id; recent++; }
+        if (r->alive + 1 >= pin_sweep_id) continue;   // marked in this sweep or the last one
+        if (ngone == cgone) {
+            cgone = cgone ? cgone * 2 : 256;
+            gone = realloc(gone, cgone * sizeof *gone);
+            if (!gone) rt_fatal("nvn: out of memory (pin sweep)");
+        }
+        gone[ngone++] = (uintptr_t)r;
+    }
+    for (uint32_t i = 0; i < ngone; i++) {   // deleted after the walk: deleting moves other entries
+        pin_t *r = nvn_hm_del(&pin_ptrs, &gone[i]);
+        if (!r) continue;
+        uint64_t serial = r->t.serial;
+        if (nvn_hm_get(&pins, &serial) == r) nvn_hm_del(&pins, &serial);
+        free(r);
+        freed++;
+    }
+    free(gone);
+    pins_freed += freed;
+    uint32_t live = pin_ptrs.n;
+    plat_mutex_unlock(&pin_lock);
+    if (++pin_sweeps <= 8 || !(pin_sweeps & (pin_sweeps - 1)))
+        rt_log("nvn: texture pin sweep %llu at submit %llu: %llu freed (%llu so far), %u live (%llu recent), %.2f ms",
+                (unsigned long long)pin_sweeps, (unsigned long long)now, (unsigned long long)freed,
+                (unsigned long long)pins_freed, live, (unsigned long long)recent, (plat_now_ns() - t0) / 1e6);
+}
 
 // ---------- CommandBuffer: object and memory
 // NVNboolean nvnCommandBufferInitialize(NVNcommandBuffer *cmd, NVNdevice *device): the inline fast-path fields are kept

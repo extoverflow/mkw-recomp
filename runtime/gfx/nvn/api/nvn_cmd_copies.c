@@ -223,6 +223,19 @@ uint64_t nvn_handle_bytes(uint64_t handle) {
     return n;
 }
 
+// nvn_api_cmd.c's texture pin sweep: every recording a live copy, a zombie or a queued submission's clone still names,
+// handed over as its bytes (OP_BEGIN ... OP_END). copy_lock is held shared while fn runs; the sweep holds pin_lock
+// first, so the order is pin, then copy.
+void cmd_copies_each_pin_src(void (*fn)(const uint8_t *p, uint64_t bytes)) {
+    plat_mutex_lock_shared(&copy_lock);
+    for (uint32_t i = 0; i < copy_live.cap; i++) {
+        copy_prefix *pf = copy_live.vals[i];
+        if (pf) fn((const uint8_t *)(pf + 1), pf->bytes);
+    }
+    for (uint32_t i = 0; i < nzombies; i++) fn((const uint8_t *)(zombies[i] + 1), zombies[i]->bytes);
+    plat_mutex_unlock_shared(&copy_lock);
+}
+
 // Marks a live copy used by submission now; its size from OP_BEGIN to OP_END inclusive.
 uint64_t cmd_copy_touch(uint64_t handle, uint64_t now, const char *what) {
     plat_mutex_lock_shared(&copy_lock);
