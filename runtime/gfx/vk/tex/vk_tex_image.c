@@ -572,6 +572,7 @@ void vk_tex_failed_counts(int64_t *all, int64_t *gpu_targets) {
 }
 
 static Tex *create_tex_(const tex_t *t, const TexKey *k, int defer_init) {
+    uint64_t tc_t = kern_now_ns();   // the frame-time summary's split of image creation (perf_rep_add)
     static volatile int32_t n_unmapped, n_unsupported, n_unbound;
     VkCtx *c = vk_ctx();
     const nvn_texdesc *d = &t->d;
@@ -622,6 +623,7 @@ static Tex *create_tex_(const tex_t *t, const TexKey *k, int defer_init) {
                    "sparse %d, alpha %d (BC1 for alpha 1 decoded in every texel %d, %.0f ms decoding)", why[0], all,
                    why[1], why[2], why[3], why[4], why[5], alpha_one, alpha_ns / 1e6);
     }
+    { uint64_t n_ = kern_now_ns(); perf_rep_add(REP_TC_SCAN, n_ - tc_t), tc_t = n_; }
     if (!tex_vk_format_supported(&f)) {
         log_limited(&n_unsupported, "texture format %#x: VkFormat %d lacks features %#x", d->format, (int)f.vk, (unsigned)f.need);
         return NULL;
@@ -725,6 +727,7 @@ static Tex *create_tex_(const tex_t *t, const TexKey *k, int defer_init) {
         ci.usage = usage &= ~optional[i];
         if (optional[i] == VK_IMAGE_USAGE_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT) fb_usage = 0;
     }
+    { uint64_t n_ = kern_now_ns(); perf_rep_add(REP_TC_PROBE, n_ - tc_t), tc_t = n_; }
     Tex *e = calloc(1, sizeof *e);
     if (!e) rt_fatal("vk: out of memory for a texture");
     e->key = *k;
@@ -738,12 +741,14 @@ static Tex *create_tex_(const tex_t *t, const TexKey *k, int defer_init) {
     int sr = vk_sparse_create(&ci, d, k->addr, L.size, &img, &e->sparse_tail, &image_levels, &image_layers);
     if (sr > 0) e->sparse = 1;
     else if (sr == 0 && nvn_gpu_only(k->addr)) {   // storage in a physical or virtual pool: alias the pool memory (section 3.2)
+        uint64_t pp0 = kern_now_ns();
         if (vkCreateImage(c->device, &ci, NULL, &img) == VK_SUCCESS && !bind_pool_memory(c, e, img)) {
             vkDestroyImage(c->device, img, NULL);
             img = VK_NULL_HANDLE;
             log_limited(&n_unbound, "texture %#llx (%ux%u fmt %#x, %u levels, %u layers) cannot alias its pool memory; "
                         "own memory instead", (unsigned long long)k->addr, w, h, d->format, ci.mipLevels, ci.arrayLayers);
         }
+        perf_rep_add(REP_POOLPATH, kern_now_ns() - pp0);
     }
     if (sr < 0) {
         // A large sparse image whose address space does not fit: a non-sparse one of the same shape cannot fit either,
@@ -757,7 +762,11 @@ static Tex *create_tex_(const tex_t *t, const TexKey *k, int defer_init) {
         VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
         tl_rt = nvn_gpu_only(k->addr) &&
                 (ci.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT));
+        uint64_t v0 = kern_now_ns();
         VkResult r = vma_image(c, &ci, &ai, &img, &e->alloc);
+        uint64_t v1 = kern_now_ns();
+        perf_rep_add(REP_VMA1, v1 - v0);
+        if (r == VK_ERROR_OUT_OF_DEVICE_MEMORY) perf_rep_add(REP_OOM_N, 1);
         // Out of memory: released entries kept for a re-use go first, oldest first, then the retry (run115: 1 230
         // released entries held 596 MiB while new textures failed). Their images go to the deferred list; what the
         // GPU finished with is freed by vk_mem_collect.
@@ -784,6 +793,7 @@ static Tex *create_tex_(const tex_t *t, const TexKey *k, int defer_init) {
             vk_mem_relieve(2 * image_bytes(c, &ci) + (16ull << 20), "an image");
             r = vma_image(c, &ci, &ai, &img, &e->alloc);
         }
+        perf_rep_add(REP_OOMPATH, kern_now_ns() - v1);
         if (r != VK_SUCCESS) {
             // Once per shape, up to 64: one texture retried every frame used up the shared limit (run107: a 8192x8192x68
             // array 16 times) and hid the render targets that failed after it.
@@ -808,6 +818,7 @@ static Tex *create_tex_(const tex_t *t, const TexKey *k, int defer_init) {
     }
     tl_rt = 0;
     tt_end(TT_IMAGE, ti);
+    { uint64_t n_ = kern_now_ns(); perf_rep_add(REP_TC_IMAGE, n_ - tc_t), tc_t = n_; }
     if (e->alloc) {
         VmaAllocationInfo vi;
         vmaGetAllocationInfo(c->vma, e->alloc, &vi);
@@ -847,6 +858,7 @@ static Tex *create_tex_(const tex_t *t, const TexKey *k, int defer_init) {
         init_image(e, vk_upload_begin());
         vk_upload_end();
     }
+    perf_rep_add(REP_TC_REST, kern_now_ns() - tc_t);
     return e;
 }
 

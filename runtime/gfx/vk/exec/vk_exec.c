@@ -875,10 +875,12 @@ int vk_exec_record(VkCommandBuffer cb, const uint64_t *handles, int n, uint64_t 
     uint64_t b0 = op_timing > 0 ? plat_cycles() : 0;
     if (n && rec_diff_on > 0) rec_diff_begin();
     if (n) ru_submission(ex);
+    uint64_t m0 = kern_now_ns();
     if (sd_t0) sd_b = kern_now_ns();
     if (n) vk_mem_mirror_begin(), simtrace("m0", fence, 0, 0), vk_usnap_begin(handles, n, fence);
     if (n) simtrace("ub", fence, 0, 0);   // MKW_SIMTRACE: the mirror and uniform snapshot of the submit are made
     if (sd_t0) sd_b = kern_now_ns() - sd_b;
+    uint64_t mir = kern_now_ns() - m0;
     if (pt_on < 0) pt_on = vk_pt_on();
     if (pt_on > 0 && n) vk_pt_submit_begin(ex->cb);
     if (op_timing > 0) op_tsc[OPX_BEGIN] += plat_cycles() - b0, op_cnt[OPX_BEGIN]++;
@@ -890,16 +892,21 @@ int vk_exec_record(VkCommandBuffer cb, const uint64_t *handles, int n, uint64_t 
     int diag = (op_timing > 0 && !par_draw_times()) || pt_on > 0;   // (kept serial)
     int par = n && !spec ? vk_exec_par(ex, handles, n, diag) : spec ? 2 : 0;   // 2: MKW_SPEC_CEIL, not walked
     if (par == 1) part_start = ex->recorded;   // chunks submitted
-    else if (!par)
+    else if (!par) {
+        uint64_t w0 = kern_now_ns();
         for (int i = 0; i < n; i++) walk(ex, nvn_op_first(handles[i]), 0);
+        perf_rep_add(REP_SERIAL, kern_now_ns() - w0);
+    }
     b0 = op_timing > 0 ? plat_cycles() : 0;
     vk_exec_pass_end(ex);
     x_cur = x_here_ex = NULL;
     if (ex->recorded) vk_exec_barrier(ex);   // later submissions see this one's writes
     if (pt_on > 0 && n) vk_pt_submit_end(ex->cb, fence), ex->recorded++;
+    m0 = kern_now_ns();
     if (sd_t0) sd_e = kern_now_ns();
     if (n) ex->recorded += vk_mem_mirror_end(ex->cb, fence), vk_usnap_end(fence);   // VRAM mirror bytes the GPU wrote go back to guest memory
     if (sd_t0) sd_e = kern_now_ns() - sd_e;
+    perf_rep_add(REP_MIRROR, mir + kern_now_ns() - m0);
     if (n && rec_diff_on > 0) rec_diff_end();
     vk_mem_count_flush();   // MKW_COUNT_LOCAL: what this thread counted of the submission
     views_release(ex);
