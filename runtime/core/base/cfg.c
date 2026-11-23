@@ -472,6 +472,8 @@ static const CfgRow rows[] = {
     K("VS_OUTS"),
     K("WB_PAR"),
     K("WHEEL_FEEL_LOG"),   // input/kart_feel.c: the road feel's raw values four times a second, for tuning
+    K("YIELD_NOLOCK"),
+    K("YIELD_PAUSE"),
 };
 #define N_ROWS (sizeof rows / sizeof *rows)
 
