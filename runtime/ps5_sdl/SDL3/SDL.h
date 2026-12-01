@@ -25,6 +25,7 @@ typedef int32_t Sint32;
 // ---- SDL_init.h, SDL_error.h, SDL_stdinc.h
 typedef Uint32 SDL_InitFlags;
 #define SDL_INIT_AUDIO 0x00000010u
+#define SDL_INIT_HAPTIC 0x00001000u
 #define SDL_INIT_GAMEPAD 0x00002000u
 bool SDL_Init(SDL_InitFlags flags);
 bool SDL_InitSubSystem(SDL_InitFlags flags);
@@ -186,6 +187,136 @@ const SDL_DisplayMode *SDL_GetCurrentDisplayMode(SDL_DisplayID displayID);
 typedef enum SDL_HintPriority { SDL_HINT_DEFAULT, SDL_HINT_NORMAL, SDL_HINT_OVERRIDE } SDL_HintPriority;
 #define SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES "SDL_GAMECONTROLLER_IGNORE_DEVICES"
 bool SDL_SetHintWithPriority(const char *name, const char *value, SDL_HintPriority priority);
+
+// ---- SDL_haptic.h, SDL_joystick.h's wheels, SDL_keyboard.h, SDL_stdinc.h's string helpers (upstream 2026-11-30: racing
+// wheels with force feedback, plugin hotkeys). Declared so those files build unchanged; the console has no haptic
+// device, no joystick and no keyboard, so platform/ps5_sdl.c answers as SDL3 does with none of them (no device, no
+// features, effects unsupported, every key up). Values and struct layouts follow SDL3's public headers.
+typedef Uint32 SDL_HapticID;
+typedef Sint32 SDL_HapticEffectID;
+typedef Uint16 SDL_HapticEffectType;
+#define SDL_HAPTIC_CONSTANT (1u << 0)
+#define SDL_HAPTIC_SINE (1u << 1)
+#define SDL_HAPTIC_SQUARE (1u << 2)
+#define SDL_HAPTIC_TRIANGLE (1u << 3)
+#define SDL_HAPTIC_SAWTOOTHUP (1u << 4)
+#define SDL_HAPTIC_SAWTOOTHDOWN (1u << 5)
+#define SDL_HAPTIC_RAMP (1u << 6)
+#define SDL_HAPTIC_SPRING (1u << 7)
+#define SDL_HAPTIC_DAMPER (1u << 8)
+#define SDL_HAPTIC_INERTIA (1u << 9)
+#define SDL_HAPTIC_FRICTION (1u << 10)
+#define SDL_HAPTIC_LEFTRIGHT (1u << 11)
+#define SDL_HAPTIC_CUSTOM (1u << 15)
+#define SDL_HAPTIC_GAIN (1u << 16)
+#define SDL_HAPTIC_AUTOCENTER (1u << 17)
+#define SDL_HAPTIC_STATUS (1u << 18)
+#define SDL_HAPTIC_PAUSE (1u << 19)
+#define SDL_HAPTIC_POLAR 0
+#define SDL_HAPTIC_CARTESIAN 1
+#define SDL_HAPTIC_SPHERICAL 2
+#define SDL_HAPTIC_INFINITY 4294967295u
+typedef struct SDL_HapticDirection {
+    SDL_HapticEffectType type;
+    Sint32 dir[3];
+} SDL_HapticDirection;
+typedef struct SDL_HapticConstant {
+    SDL_HapticEffectType type;
+    SDL_HapticDirection direction;
+    Uint32 length;
+    Uint16 delay, button, interval;
+    Sint16 level;
+    Uint16 attack_length, attack_level, fade_length, fade_level;
+} SDL_HapticConstant;
+typedef struct SDL_HapticPeriodic {
+    SDL_HapticEffectType type;
+    SDL_HapticDirection direction;
+    Uint32 length;
+    Uint16 delay, button, interval;
+    Uint16 period;
+    Sint16 magnitude, offset;
+    Uint16 phase;
+    Uint16 attack_length, attack_level, fade_length, fade_level;
+} SDL_HapticPeriodic;
+typedef struct SDL_HapticCondition {
+    SDL_HapticEffectType type;
+    SDL_HapticDirection direction;
+    Uint32 length;
+    Uint16 delay, button, interval;
+    Uint16 right_sat[3], left_sat[3];
+    Sint16 right_coeff[3], left_coeff[3];
+    Uint16 deadband[3];
+    Sint16 center[3];
+} SDL_HapticCondition;
+typedef struct SDL_HapticRamp {
+    SDL_HapticEffectType type;
+    SDL_HapticDirection direction;
+    Uint32 length;
+    Uint16 delay, button, interval;
+    Sint16 start, end;
+    Uint16 attack_length, attack_level, fade_length, fade_level;
+} SDL_HapticRamp;
+typedef struct SDL_HapticLeftRight {
+    SDL_HapticEffectType type;
+    Uint32 length;
+    Uint16 large_magnitude, small_magnitude;
+} SDL_HapticLeftRight;
+typedef struct SDL_HapticCustom {
+    SDL_HapticEffectType type;
+    SDL_HapticDirection direction;
+    Uint32 length;
+    Uint16 delay, button, interval;
+    Uint8 channels;
+    Uint16 period, samples;
+    Uint16 *data;
+    Uint16 attack_length, attack_level, fade_length, fade_level;
+} SDL_HapticCustom;
+typedef union SDL_HapticEffect {
+    SDL_HapticEffectType type;
+    SDL_HapticConstant constant;
+    SDL_HapticPeriodic periodic;
+    SDL_HapticCondition condition;
+    SDL_HapticRamp ramp;
+    SDL_HapticLeftRight leftright;
+    SDL_HapticCustom custom;
+} SDL_HapticEffect;
+typedef struct SDL_Haptic SDL_Haptic;
+typedef struct SDL_Joystick SDL_Joystick;
+
+SDL_HapticID *SDL_GetHaptics(int *count);
+const char *SDL_GetHapticNameForID(SDL_HapticID instance_id);
+SDL_Haptic *SDL_OpenHaptic(SDL_HapticID instance_id);
+SDL_Haptic *SDL_OpenHapticFromJoystick(SDL_Joystick *joystick);
+void SDL_CloseHaptic(SDL_Haptic *haptic);
+const char *SDL_GetHapticName(SDL_Haptic *haptic);
+Uint32 SDL_GetHapticFeatures(SDL_Haptic *haptic);
+int SDL_GetMaxHapticEffectsPlaying(SDL_Haptic *haptic);
+bool SDL_IsJoystickHaptic(SDL_Joystick *joystick);
+bool SDL_HapticEffectSupported(SDL_Haptic *haptic, const SDL_HapticEffect *effect);
+SDL_HapticEffectID SDL_CreateHapticEffect(SDL_Haptic *haptic, const SDL_HapticEffect *effect);
+bool SDL_UpdateHapticEffect(SDL_Haptic *haptic, SDL_HapticEffectID effect_id, const SDL_HapticEffect *effect);
+bool SDL_RunHapticEffect(SDL_Haptic *haptic, SDL_HapticEffectID effect_id, Uint32 iterations);
+bool SDL_StopHapticEffects(SDL_Haptic *haptic);
+bool SDL_SetHapticGain(SDL_Haptic *haptic, int gain);
+bool SDL_SetHapticAutocenter(SDL_Haptic *haptic, int autocenter);
+
+SDL_Joystick *SDL_GetGamepadJoystick(SDL_Gamepad *gamepad);
+SDL_JoystickID *SDL_GetJoysticks(int *count);
+const char *SDL_GetJoystickName(SDL_Joystick *joystick);
+const char *SDL_GetJoystickNameForID(SDL_JoystickID instance_id);
+SDL_JoystickID SDL_GetJoystickID(SDL_Joystick *joystick);
+Uint16 SDL_GetJoystickVendor(SDL_Joystick *joystick);
+Uint16 SDL_GetJoystickVendorForID(SDL_JoystickID instance_id);
+Uint16 SDL_GetJoystickProduct(SDL_Joystick *joystick);
+Uint16 SDL_GetJoystickProductForID(SDL_JoystickID instance_id);
+SDL_JoystickType SDL_GetJoystickTypeForID(SDL_JoystickID instance_id);
+
+const bool *SDL_GetKeyboardState(int *numkeys);
+
+size_t SDL_strlcpy(char *dst, const char *src, size_t maxlen);
+size_t SDL_strlcat(char *dst, const char *src, size_t maxlen);
+char *SDL_strstr(const char *haystack, const char *needle);
+int SDL_tolower(int c);
 
 #ifdef __cplusplus
 }

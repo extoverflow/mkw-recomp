@@ -40,6 +40,15 @@ int plat_mem_copy_guarded(void *dst, const void *src, size_t n) {
     return 1;
 }
 
+// platform.h's plat_guard_run (linux_mem.c's guard_jb; plugin_overlay.cpp's drawing): the console loads no plugins, so
+// nothing runs under it that is not the title's own code; the call is made directly and reported as completed. A fault
+// inside it therefore ends the title as any other fault does (the memory hooks and the crash report above still run).
+int plat_guard_run(void (*fn)(void *arg), void *arg, PlatCrash *why) {
+    (void)why;
+    fn(arg);
+    return 1;
+}
+
 void plat_fault_guarded(void) {
     sigjmp_buf *j = __atomic_load_n(&guard_jmp, __ATOMIC_RELAXED);
     if (!j) return;

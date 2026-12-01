@@ -128,6 +128,13 @@ int wsys_hdr(float *sdr_white, float *headroom) {   // SDR until the console's H
     return 0;
 }
 
+// gfx_wsys.h's wsys_hdr_of (upstream 2026-11-30, the start screen's SDL window): the console has one display and no SDL
+// windows, so any window is that display.
+int wsys_hdr_of(void *window, float *sdr_white, float *headroom) {
+    (void)window;
+    return wsys_hdr(sdr_white, headroom);
+}
+
 int wsys_minimized(void) { return 0; }
 
 void wsys_resize(int w, int h) {   // the display keeps its mode; the swapchain stays its size

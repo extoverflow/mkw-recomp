@@ -693,6 +693,11 @@ void plat_thread_priority(int prio) { my_prio = prio; }
 
 void plat_thread_set_priority(PlatThread *t, int prio) { t->prio = prio; }
 
+// platform.h's plat_thread_set_priority_tid (kernel_diag.c's MKW_GUEST_PRIO, a desktop A/B; default off): the console's
+// thread priorities are remembered, not applied (plat_thread_priority above), so this changes nothing, as it does where
+// a thread's priority cannot be raised.
+void plat_thread_set_priority_tid(uint32_t tid, int prio) { (void)tid, (void)prio; }
+
 int plat_thread_priority_get(void) { return my_prio; }
 // Real time for the audio render thread is Linux's (RealtimeKit, linux.c); as on Windows, 0: the caller keeps its
 // priority (HIGHEST).

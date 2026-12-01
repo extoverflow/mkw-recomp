@@ -504,3 +504,77 @@ void SDL_GetJoystickGUIDInfo(SDL_GUID guid, Uint16 *vendor, Uint16 *product, Uin
     if (version) *version = (Uint16)(guid.data[12] | guid.data[13] << 8);
     if (crc16) *crc16 = (Uint16)(guid.data[2] | guid.data[3] << 8);
 }
+
+// ---- haptics, joysticks and the keyboard (ps5_sdl/SDL3/SDL.h, upstream 2026-11-30): the console has none of these
+// devices, so every call answers as SDL3 does with no device: no haptics to enumerate or open, no features, no effect
+// supported, no joystick, every key up. Racing wheels' force feedback and the plugin hotkeys are inert on the PS5.
+SDL_HapticID *SDL_GetHaptics(int *count) { if (count) *count = 0; return NULL; }
+const char *SDL_GetHapticNameForID(SDL_HapticID instance_id) { (void)instance_id; return NULL; }
+SDL_Haptic *SDL_OpenHaptic(SDL_HapticID instance_id) { (void)instance_id; return NULL; }
+SDL_Haptic *SDL_OpenHapticFromJoystick(SDL_Joystick *joystick) { (void)joystick; return NULL; }
+void SDL_CloseHaptic(SDL_Haptic *haptic) { (void)haptic; }
+const char *SDL_GetHapticName(SDL_Haptic *haptic) { (void)haptic; return NULL; }
+Uint32 SDL_GetHapticFeatures(SDL_Haptic *haptic) { (void)haptic; return 0; }
+int SDL_GetMaxHapticEffectsPlaying(SDL_Haptic *haptic) { (void)haptic; return 0; }
+bool SDL_IsJoystickHaptic(SDL_Joystick *joystick) { (void)joystick; return false; }
+bool SDL_HapticEffectSupported(SDL_Haptic *haptic, const SDL_HapticEffect *effect) {
+    (void)haptic, (void)effect;
+    return false;
+}
+SDL_HapticEffectID SDL_CreateHapticEffect(SDL_Haptic *haptic, const SDL_HapticEffect *effect) {
+    (void)haptic, (void)effect;
+    return -1;
+}
+bool SDL_UpdateHapticEffect(SDL_Haptic *haptic, SDL_HapticEffectID effect_id, const SDL_HapticEffect *effect) {
+    (void)haptic, (void)effect_id, (void)effect;
+    return false;
+}
+bool SDL_RunHapticEffect(SDL_Haptic *haptic, SDL_HapticEffectID effect_id, Uint32 iterations) {
+    (void)haptic, (void)effect_id, (void)iterations;
+    return false;
+}
+bool SDL_StopHapticEffects(SDL_Haptic *haptic) { (void)haptic; return true; }   // nothing runs
+bool SDL_SetHapticGain(SDL_Haptic *haptic, int gain) { (void)haptic, (void)gain; return false; }
+bool SDL_SetHapticAutocenter(SDL_Haptic *haptic, int autocenter) { (void)haptic, (void)autocenter; return false; }
+
+SDL_Joystick *SDL_GetGamepadJoystick(SDL_Gamepad *gamepad) { (void)gamepad; return NULL; }   // the console's pads are gamepads
+SDL_JoystickID *SDL_GetJoysticks(int *count) { if (count) *count = 0; return NULL; }
+const char *SDL_GetJoystickName(SDL_Joystick *joystick) { (void)joystick; return NULL; }
+const char *SDL_GetJoystickNameForID(SDL_JoystickID instance_id) { (void)instance_id; return NULL; }
+SDL_JoystickID SDL_GetJoystickID(SDL_Joystick *joystick) { (void)joystick; return 0; }
+Uint16 SDL_GetJoystickVendor(SDL_Joystick *joystick) { (void)joystick; return 0; }
+Uint16 SDL_GetJoystickVendorForID(SDL_JoystickID instance_id) { (void)instance_id; return 0; }
+Uint16 SDL_GetJoystickProduct(SDL_Joystick *joystick) { (void)joystick; return 0; }
+Uint16 SDL_GetJoystickProductForID(SDL_JoystickID instance_id) { (void)instance_id; return 0; }
+SDL_JoystickType SDL_GetJoystickTypeForID(SDL_JoystickID instance_id) {
+    (void)instance_id;
+    return SDL_JOYSTICK_TYPE_UNKNOWN;
+}
+
+// SDL_keyboard.h: no keyboard on the console, so every key reads up (the plugins' hotkeys never fire)
+const bool *SDL_GetKeyboardState(int *numkeys) {
+    static bool keys[512];
+    if (numkeys) *numkeys = (int)(sizeof keys / sizeof *keys);
+    return keys;
+}
+
+// SDL_stdinc.h's string helpers, as SDL3 implements them (wheel_ffb.c's wheel names)
+size_t SDL_strlcpy(char *dst, const char *src, size_t maxlen) {
+    size_t n = strlen(src);
+    if (maxlen) {
+        size_t c = n < maxlen - 1 ? n : maxlen - 1;
+        memcpy(dst, src, c), dst[c] = 0;
+    }
+    return n;
+}
+
+size_t SDL_strlcat(char *dst, const char *src, size_t maxlen) {
+    size_t d = strnlen(dst, maxlen), n = strlen(src);
+    if (d == maxlen) return maxlen + n;
+    if (n >= maxlen - d) n = maxlen - d - 1;
+    memcpy(dst + d, src, n), dst[d + n] = 0;
+    return d + n;
+}
+
+char *SDL_strstr(const char *haystack, const char *needle) { return strstr(haystack, needle); }
+int SDL_tolower(int c) { return c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : c; }

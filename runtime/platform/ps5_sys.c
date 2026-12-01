@@ -299,6 +299,15 @@ void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb) {
 
 void plat_process_memory(uint64_t *resident, uint64_t *private_bytes) { *resident = *private_bytes = 0; }
 
+// platform.h's plat_private_census (MKW_PRIV_LOG's committed private memory by allocation; win32_census.c): the console
+// has no equivalent, as Linux (linux_sys.c returns 0): nothing to say.
+size_t plat_private_census(char *out, size_t cap) { return (void)out, (void)cap, 0; }
+
+// platform.h's plat_commit_info (Windows' commit charge past which every commit fails, #467): the console's memory is
+// the title's direct memory and flexible memory, counted by plat_memory_stats; there is no system commit limit to
+// read, so 0 as when unknown.
+void plat_commit_info(uint64_t *used_mib, uint64_t *limit_mib) { *used_mib = *limit_mib = 0; }
+
 // Upstream 96d9eda's platform calls the PS5 answers as Windows does (win32_sys.c, win32_load.c): no scratch file for
 // memory_spill.c (pages out of RAM: Linux only), and no per-process VRAM count (linux_sys.c:449 returns 0 too).
 PlatFile *plat_file_scratch(const char *dir) { return (void)dir, NULL; }

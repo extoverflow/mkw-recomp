@@ -11,6 +11,7 @@
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #include "platform.h"
@@ -239,6 +240,14 @@ int64_t plat_file_pread(PlatFile *f, void *buf, uint32_t n, uint64_t off) {
     if (k > 0) memcpy(buf, tmp, (size_t)k);
     free(tmp);
     return k >= 0 ? k : -1;
+}
+
+// platform.h's plat_file_fs_free (upstream 2026-11-30, memory_spill.c): the volume's free bytes for an unprivileged
+// writer, as linux_fs.c's fstatvfs; -1 when the call fails. The console's /data and the USB drive are FreeBSD file
+// systems and answer statvfs.
+int64_t plat_file_fs_free(PlatFile *f) {
+    struct statvfs v;
+    return fstatvfs(fd_of(f), &v) ? -1 : (int64_t)v.f_bavail * (int64_t)v.f_frsize;
 }
 
 int plat_file_id(PlatFile *f, PlatFileId *out) {
