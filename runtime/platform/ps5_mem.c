@@ -448,12 +448,14 @@ void ps5_ww_prepare(uint64_t addr, uint64_t n) { ps5_ww_note(addr, n); }   // be
 // The table exists before the lifted code runs, which is after the guest's memory is set up: the first reserve allocates
 // it. The runtime no longer marks (MKW_WW_MARK is the game code's), so nothing needs it earlier.
 void ps5_ww_init(void) {
+#ifndef MKW_NO_WW_TABLE   // diagnosis: a build without the table (and without the marks) must boot as before
     if (rt_ww_mark) return;
     rt_ww_mark = plat_mem_alloc(WW_PAGES);   // lazy: a unit backed at its first mark
     if (!rt_ww_mark) {
         fprintf(stderr, "[host] ps5: no room for the soft write watch's marks\n");
         abort();
     }
+#endif
 }
 
 // The soft watch's answer: the marked pages of the range (reset: cleared as they are reported). Untracked while off.
