@@ -429,11 +429,6 @@ static int ww_mode(void) {
     if (m < 0) {
         const char *e = getenv("MKW_PS5_WRITE_WATCH");
         m = e && !strcmp(e, "0") ? WW_OFF : e && !strcmp(e, "soft") ? WW_SOFT : WW_PROT;
-        if (m == WW_SOFT && !rt_ww_mark) rt_ww_mark = plat_mem_alloc(WW_PAGES);   // lazy: a unit backed at its first mark
-        if (m == WW_SOFT && !rt_ww_mark) {
-            fprintf(stderr, "[host] ps5: no room for the soft write watch's marks\n");
-            abort();
-        }
         fprintf(stderr, "[host] ps5: write watch %s (MKW_PS5_WRITE_WATCH)\n",
                 m == WW_OFF ? "off" : m == WW_SOFT ? "soft (stores mark their pages)" : "protection");
     }
@@ -449,6 +444,19 @@ void ps5_ww_note(uint64_t addr, uint64_t n) {
 }
 
 void ps5_ww_prepare(uint64_t addr, uint64_t n) { ps5_ww_note(addr, n); }   // before a kernel write
+
+// The marks are made whether or not the watch is on (the game's stores cannot ask), so the table exists before any code
+// that stores through cpu.h runs -- main() calls this before the boot, not the first reservation: the runtime's own
+// boot code (core/boot/main.c, loader.c, audio/audren_sf.c) uses the ST macros too, and a mark through a null table
+// crashed the title at its first boot (CE-108255-1, 2026-12-02).
+void ps5_ww_init(void) {
+    if (rt_ww_mark) return;
+    rt_ww_mark = plat_mem_alloc(WW_PAGES);   // lazy: a unit backed at its first mark
+    if (!rt_ww_mark) {
+        fprintf(stderr, "[host] ps5: no room for the soft write watch's marks\n");
+        abort();
+    }
+}
 
 // The soft watch's answer: the marked pages of the range (reset: cleared as they are reported). Untracked while off.
 static uint64_t ww_soft(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max, int reset) {

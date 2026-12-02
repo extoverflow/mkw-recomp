@@ -16,6 +16,11 @@ uint64_t ps5_mem_sibling_lifts(void);   // ps5_mem.c: accesses opened past a str
 // ps5_mem.c: a buffer the kernel is about to write (pread) made ready as a first write would make it (backed, marked
 // written where watched): the kernel's own writes do not fault into the handler.
 void ps5_mem_prepare_write(uint64_t a, uint64_t n);
+// ps5_mem.c: the soft write watch's marks (cpu.h's WW_MARK writes into the table) -- allocated by main before the boot,
+// and pointed at what the runtime or the kernel writes into guest memory.
+void ps5_ww_init(void);
+void ps5_ww_note(uint64_t addr, uint64_t n);
+void ps5_ww_prepare(uint64_t addr, uint64_t n);
 // Whether the guest may write all of [a, a + n); why (may be NULL): the first kernel page that refuses writes, if any.
 int ps5_mem_writable(uint64_t a, uint64_t n, char *why, size_t cap);
 
