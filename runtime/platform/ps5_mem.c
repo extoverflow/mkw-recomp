@@ -445,10 +445,8 @@ void ps5_ww_note(uint64_t addr, uint64_t n) {
 
 void ps5_ww_prepare(uint64_t addr, uint64_t n) { ps5_ww_note(addr, n); }   // before a kernel write
 
-// The marks are made whether or not the watch is on (the game's stores cannot ask), so the table exists before any code
-// that stores through cpu.h runs -- main() calls this before the boot, not the first reservation: the runtime's own
-// boot code (core/boot/main.c, loader.c, audio/audren_sf.c) uses the ST macros too, and a mark through a null table
-// crashed the title at its first boot (CE-108255-1, 2026-12-02).
+// The table exists before the lifted code runs, which is after the guest's memory is set up: the first reserve allocates
+// it. The runtime no longer marks (MKW_WW_MARK is the game code's), so nothing needs it earlier.
 void ps5_ww_init(void) {
     if (rt_ww_mark) return;
     rt_ww_mark = plat_mem_alloc(WW_PAGES);   // lazy: a unit backed at its first mark
@@ -482,6 +480,7 @@ static uint64_t ww_soft(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max
 
 int plat_mem_reserve(uint64_t addr, uint64_t n, int watch) {
     if (!n || addr + n > PS_LIMIT) return 0;
+    ps5_ww_init();   // the soft write watch's table, before the lifted code can mark
     watch = watch && ww_mode() == WW_PROT;
     vm_take();
     int ok = range_free(addr, n);

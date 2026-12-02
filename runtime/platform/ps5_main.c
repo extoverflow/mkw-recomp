@@ -721,7 +721,6 @@ int main(int argc, char **argv) {
     __isthreaded = 1;
     plat_file_mkdir_p(PS5_DIR);
     int log_ok = log_open();
-    ps5_ww_init();   // cpu.h's WW_MARK writes into this table: before any store the boot code makes
     sceSystemServiceHideSplashScreen();
     static char text[4096];
     static char *args[MAX_ARGS + 1];

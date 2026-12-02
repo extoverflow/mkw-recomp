@@ -95,9 +95,11 @@ void fnprof_hit(uint64_t addr, uint64_t lr, uint64_t x0);
 // pages of its first and last byte in a byte table (platform/ps5_mem.c rt_ww_mark), after the store; plat_mem_written
 // reads and clears those marks, so the write watch costs no page protection and no fault. MKW_PS5_WRITE_WATCH=soft
 // picks that answer at run time; the marks are made either way (a store to a byte table, ~2 % of the stores'
-// instructions), MKW_NO_WW_MARK=1 leaves them out for a build that must not pay it. Elsewhere a no-op. The address is
+// instructions). MKW_WW_MARK is defined for the lifted code only (build.py's PS5 gen flags): the runtime's own stores have
+// no business marking guest pages, and its early boot stores ran before the table existed. MKW_NO_WW_MARK=1 leaves them
+// out of a game build for comparison. Elsewhere a no-op. The address is
 // evaluated twice: the lifter passes it without side effects (PortWorld-PS5 runtime/cpu/cpu.h @ 6c6793, GPL-3.0+).
-#if defined(__PROSPERO__) && !defined(MKW_NO_WW_MARK)
+#if defined(__PROSPERO__) && defined(MKW_WW_MARK) && !defined(MKW_NO_WW_MARK)
 extern uint8_t *rt_ww_mark;
 __attribute__((const, always_inline)) static inline uint8_t *ww_table(void) { return rt_ww_mark; }
 #define WW_PAGES (1ull << 27)   // 4 KiB pages below RT_ADDRESS_LIMIT (1 << 39): masked in, never past the table
