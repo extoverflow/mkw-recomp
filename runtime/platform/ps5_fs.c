@@ -422,3 +422,7 @@ int plat_temp_dir(char *out, size_t cap) {
     while (n > 1 && t[n - 1] == '/') n--;
     return snprintf(out, cap, "%.*s", (int)n, t) < (int)cap;
 }
+
+void plat_append_close(PlatAppend *f) {
+    if (f) close((int)(intptr_t)f - 1);
+}

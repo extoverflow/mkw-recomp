@@ -377,3 +377,9 @@ char *ps5_strndup(const char *s, size_t max) {
     d[n] = 0;
     return d;
 }
+
+// platform.h's 1/12/2026 calls (the native start screen and its update path, which the console does not run): no browser
+// to open a URL with, no second start of the same title, and no replacing of the running one.
+int plat_open_url(const char *url) { (void)url; return 0; }
+int plat_run_again(void) { return 0; }
+void plat_exec_fresh(void) {}

@@ -171,8 +171,11 @@ PS5_WITHOUT = {"gfx/nvn/host/gfx_window_sdl.c",
                "ui/menu/menu_sdl.cpp",
                "probes/pads_probe.c"}  # fmt: skip  (virtual SDL gamepads; ps5_frontend.c probe_pads says so)
 # The start screen's folder whole: upstream adds pages to it (3042c59: launcher_brand, launcher_finddumps), all SDL3
-# windows and renderers; the PS5 has no start screen (ps5_frontend.c launcher_run).
-PS5_WITHOUT_DIRS = ("ui/launcher/",)
+# windows and renderers; the PS5 has no start screen (ps5_frontend.c launcher_run). The native start screen and in-game
+# menu of 1/12/2026 (ui/shell, opt-in on desktop, drawn by ui/kit) is the same: the console keeps its own front end.
+# ui/pages (settings, mods, explorer, ... of the native start screen) is reached only by that shell: nothing else
+# includes it, and its mods page needs SDL's file dialogs and child processes, which a title has not.
+PS5_WITHOUT_DIRS = ("ui/launcher/", "ui/shell/", "ui/pages/", "ui/overlay/")
 WINDOWS = Target(
     str(WIN / "llvm-mingw/bin/x86_64-w64-mingw32-clang"), str(WIN / "llvm-mingw/bin/x86_64-w64-mingw32-clang++"),
     str(WIN / "llvm-mingw/bin/llvm-ar"), ROOT / "build/mkw.exe",

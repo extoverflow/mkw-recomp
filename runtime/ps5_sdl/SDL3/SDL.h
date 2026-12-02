@@ -21,6 +21,8 @@ typedef uint32_t Uint32;
 typedef uint64_t Uint64;
 typedef int16_t Sint16;
 typedef int32_t Sint32;
+typedef int64_t Sint64;
+typedef Sint64 SDL_FingerID;   // SDL_joystick.h; the overlay's touch events (ui/shell/host/shell_input.h)
 
 // ---- SDL_init.h, SDL_error.h, SDL_stdinc.h
 typedef Uint32 SDL_InitFlags;
@@ -49,9 +51,33 @@ typedef struct SDL_UserEvent {
     Sint32 code;
     void *data1, *data2;
 } SDL_UserEvent;
+// The input events of the native overlay (upstream 1/12/2026) read these four: the console feeds it none.
+typedef struct SDL_MouseMotionEvent { Uint32 type, reserved; Uint64 timestamp; Uint32 windowID, which; float x, y, xrel, yrel; } SDL_MouseMotionEvent;
+typedef struct SDL_MouseButtonEvent {
+    Uint32 type, reserved;
+    Uint64 timestamp;
+    Uint32 windowID, which;
+    Uint8 button, down, clicks;
+    float x, y;
+} SDL_MouseButtonEvent;
+typedef struct SDL_MouseWheelEvent { Uint32 type, reserved; Uint64 timestamp; Uint32 windowID, which; float x, y; } SDL_MouseWheelEvent;
+typedef struct SDL_Keysym { Uint32 scancode; Sint32 sym; Uint16 mod, unused; } SDL_Keysym;
+typedef struct SDL_KeyboardEvent { Uint32 type, reserved; Uint64 timestamp; Uint32 windowID, which; Uint16 state, repeat; SDL_Keysym keysym; } SDL_KeyboardEvent;
+typedef struct SDL_TouchFingerEvent {
+    Uint32 type, reserved;
+    Uint64 timestamp, touchID;
+    SDL_FingerID fingerID;
+    float x, y, dx, dy, pressure;
+    Uint32 windowID;
+} SDL_TouchFingerEvent;
 typedef union SDL_Event {
     Uint32 type;
     SDL_UserEvent user;
+    SDL_MouseMotionEvent motion;
+    SDL_MouseButtonEvent button;
+    SDL_MouseWheelEvent wheel;
+    SDL_KeyboardEvent key;
+    SDL_TouchFingerEvent tfinger;
     Uint8 padding[128];
 } SDL_Event;
 bool SDL_PushEvent(SDL_Event *event);
@@ -187,6 +213,28 @@ const SDL_DisplayMode *SDL_GetCurrentDisplayMode(SDL_DisplayID displayID);
 typedef enum SDL_HintPriority { SDL_HINT_DEFAULT, SDL_HINT_NORMAL, SDL_HINT_OVERRIDE } SDL_HintPriority;
 #define SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES "SDL_GAMECONTROLLER_IGNORE_DEVICES"
 bool SDL_SetHintWithPriority(const char *name, const char *value, SDL_HintPriority priority);
+
+// ---- SDL_video.h's windows, SDL_events.h's input and time (upstream 1/12/2026, ui/overlay's native overlay): the console
+// has no SDL window and no SDL event queue, so the overlay is never fed and never shown; these let its code build.
+#define SDL_TOUCH_MOUSEID 0xFFFFFFFFu
+typedef struct SDL_Window SDL_Window;
+#define SDL_EVENT_KEY_DOWN 0x300
+#define SDL_EVENT_KEY_UP 0x301
+#define SDL_EVENT_TEXT_INPUT 0x303
+#define SDL_EVENT_MOUSE_MOTION 0x400
+#define SDL_EVENT_MOUSE_BUTTON_DOWN 0x401
+#define SDL_EVENT_MOUSE_BUTTON_UP 0x402
+#define SDL_EVENT_MOUSE_WHEEL 0x403
+#define SDL_EVENT_WINDOW_FOCUS_LOST 0x20d
+#define SDL_EVENT_WINDOW_MOUSE_LEAVE 0x20e
+#define SDL_EVENT_FINGER_DOWN 0x700
+#define SDL_EVENT_FINGER_UP 0x701
+#define SDL_EVENT_FINGER_MOTION 0x702
+#define SDL_EVENT_FINGER_CANCELED 0x703
+Uint64 SDL_GetTicks(void);
+SDL_Window *SDL_GetWindowFromID(Uint32 id);
+bool SDL_GetWindowSizeInPixels(SDL_Window *window, int *w, int *h);
+bool SDL_ConvertEventToRenderCoordinates(SDL_Window *window, SDL_Event *event);
 
 // ---- SDL_haptic.h, SDL_joystick.h's wheels, SDL_keyboard.h, SDL_stdinc.h's string helpers (upstream 2026-11-30: racing
 // wheels with force feedback, plugin hotkeys). Declared so those files build unchanged; the console has no haptic

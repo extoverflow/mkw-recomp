@@ -578,3 +578,14 @@ size_t SDL_strlcat(char *dst, const char *src, size_t maxlen) {
 
 char *SDL_strstr(const char *haystack, const char *needle) { return strstr(haystack, needle); }
 int SDL_tolower(int c) { return c >= 'A' && c <= 'Z' ? c + 'a' - 'A' : c; }
+
+// ---- SDL windows, events and time (ps5_sdl/SDL3/SDL.h, upstream 1/12/2026's native overlay): the console has one
+// display and no SDL window or event queue; the overlay that asks is never fed, so it draws nothing.
+Uint64 SDL_GetTicks(void) { return (Uint64)(plat_now_ns() / 1000000); }
+SDL_Window *SDL_GetWindowFromID(Uint32 id) { (void)id; return NULL; }
+bool SDL_GetWindowSizeInPixels(SDL_Window *window, int *w, int *h) {
+    (void)window;
+    wsys_client_size(w, h);
+    return true;
+}
+bool SDL_ConvertEventToRenderCoordinates(SDL_Window *window, SDL_Event *event) { (void)window, (void)event; return false; }
