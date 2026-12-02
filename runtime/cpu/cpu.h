@@ -91,10 +91,26 @@ void fnprof_hit(uint64_t addr, uint64_t lr, uint64_t x0);
 #define LD16(a) (*(const u16u *)(uintptr_t)(a))
 #define LD32(a) (*(const u32u *)(uintptr_t)(a))
 #define LD64(a) (*(const u64u *)(uintptr_t)(a))
-#define ST8(a, v)  (*(u8a *)(uintptr_t)(a) = (uint8_t)(v))
-#define ST16(a, v) (*(u16u *)(uintptr_t)(a) = (uint16_t)(v))
-#define ST32(a, v) (*(u32u *)(uintptr_t)(a) = (uint32_t)(v))
-#define ST64(a, v) (*(u64u *)(uintptr_t)(a) = (uint64_t)(v))
+// (PS5, from mkw-pit-stop's soft write watch through PortWorld-PS5) Every store of the game's code marks the 4 KiB
+// pages of its first and last byte in a byte table (platform/ps5_mem.c rt_ww_mark), after the store; plat_mem_written
+// reads and clears those marks, so the write watch costs no page protection and no fault. MKW_PS5_WRITE_WATCH=soft
+// picks that answer at run time; the marks are made either way (a store to a byte table, ~2 % of the stores'
+// instructions), MKW_NO_WW_MARK=1 leaves them out for a build that must not pay it. Elsewhere a no-op. The address is
+// evaluated twice: the lifter passes it without side effects (PortWorld-PS5 runtime/cpu/cpu.h @ 6c6793, GPL-3.0+).
+#if defined(__PROSPERO__) && !defined(MKW_NO_WW_MARK)
+extern uint8_t *rt_ww_mark;
+__attribute__((const, always_inline)) static inline uint8_t *ww_table(void) { return rt_ww_mark; }
+#define WW_PAGES (1ull << 27)   // 4 KiB pages below RT_ADDRESS_LIMIT (1 << 39): masked in, never past the table
+#define WW_MARK(a, n)                                                                                                  \
+    (__atomic_store_n(&ww_table()[((uint64_t)(a) >> 12) & (WW_PAGES - 1)], 1, __ATOMIC_RELEASE),                       \
+     __atomic_store_n(&ww_table()[(((uint64_t)(a) + (n) - 1) >> 12) & (WW_PAGES - 1)], 1, __ATOMIC_RELEASE))
+#else
+#define WW_MARK(a, n) ((void)0)
+#endif
+#define ST8(a, v)  ((void)(*(u8a *)(uintptr_t)(a) = (uint8_t)(v)), WW_MARK(a, 1))
+#define ST16(a, v) ((void)(*(u16u *)(uintptr_t)(a) = (uint16_t)(v)), WW_MARK(a, 2))
+#define ST32(a, v) ((void)(*(u32u *)(uintptr_t)(a) = (uint32_t)(v)), WW_MARK(a, 4))
+#define ST64(a, v) ((void)(*(u64u *)(uintptr_t)(a) = (uint64_t)(v)), WW_MARK(a, 8))
 
 // ---- exclusive monitor (emulated with compare-and-swap)
 #define EXCL(N, T)                                                                         \
@@ -108,14 +124,17 @@ void fnprof_hit(uint64_t addr, uint64_t lr, uint64_t x0);
         if (c->excl_addr != a) return 1;                                                   \
         c->excl_addr = ~0ull;                                                              \
         T expected = (T)c->excl_val;                                                       \
-        return !__atomic_compare_exchange_n((T *)(uintptr_t)a, &expected, (T)v, 0,         \
-                                            __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);           \
+        uint32_t f = !__atomic_compare_exchange_n((T *)(uintptr_t)a, &expected, (T)v, 0,   \
+                                                  __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);     \
+        WW_MARK(a, sizeof(T));                                                             \
+        return f;                                                                          \
     }                                                                                      \
     static inline uint64_t lda##N(uint64_t a) {                                            \
         return __atomic_load_n((T *)(uintptr_t)a, __ATOMIC_ACQUIRE);                       \
     }                                                                                      \
     static inline void stl##N(uint64_t a, uint64_t v) {                                    \
         __atomic_store_n((T *)(uintptr_t)a, (T)v, __ATOMIC_RELEASE);                       \
+        WW_MARK(a, sizeof(T));                                                             \
     }
 EXCL(8, uint8_t)
 EXCL(16, uint16_t)

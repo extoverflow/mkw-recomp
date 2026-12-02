@@ -95,6 +95,8 @@ static PlatMutex vm_lock = PLAT_MUTEX_INIT;
 // Lazily backed ranges outside the guest's addresses (plat_mem_alloc): the fault handler backs them like committed
 // read-write guest pages. Their backing is not released (kept until exit, as the contract says).
 #define LAZY_MAX 64
+void ps5_ww_note(uint64_t addr, uint64_t n);   // the soft write watch, below
+void ps5_ww_prepare(uint64_t addr, uint64_t n);
 static struct { uint64_t lo, hi; } lazy[LAZY_MAX];
 static int nlazy;
 
@@ -322,6 +324,7 @@ static int back_run(uint64_t k, uint64_t n) {
         return 0;
     }
     memset(at, 0, n);   // direct memory is not cleared for us
+    ps5_ww_note(k, n);   // fresh zero pages: their contents changed (soft write watch)
     st_add(&st_back_ns, plat_now_ns() - t0);
     __atomic_add_fetch(&st_guest_now, (int64_t)n, __ATOMIC_RELAXED);
     if (k < PS_LIMIT) {
@@ -413,18 +416,65 @@ static int kpage_ours(uint64_t k) { return !range_free(k, KP); }
 // 64 GiB alias region and the rest at the game's start, 13/11/2026).
 // MKW_PS5_WRITE_WATCH=0 (args.txt): no write watch, the ranges untracked (UINT64_MAX), as Linux without userfaultfd:
 // the back end then uploads them in full. To compare against the software write watch's faults (Step 4, run 15).
-static int ww_wanted(void) {
-    static int on = -1;
-    if (on < 0) {
+// (PS5, from mkw-pit-stop's soft write watch through PortWorld-PS5) The game's stores mark their 4 KiB pages
+// (cpu.h WW_MARK) and the runtime marks what it and the kernel write (ps5_ww_note): plat_mem_written reads those marks,
+// no page protection and no fault. MKW_PS5_WRITE_WATCH picks the answer: "soft" the marks, "0" nothing (the ranges
+// untracked, as Linux without userfaultfd), anything else the protection watch this port has used since Step 4.
+uint8_t *rt_ww_mark;   // cpu.h; set before any game code runs, never changed (ww_table() caches the address)
+#define WW_PAGES (1ull << 27)   // 4 KiB pages below PS_LIMIT: the store's address masked in, never past the table
+enum { WW_OFF, WW_PROT, WW_SOFT };
+
+static int ww_mode(void) {
+    static int m = -1;
+    if (m < 0) {
         const char *e = getenv("MKW_PS5_WRITE_WATCH");
-        on = !(e && !strcmp(e, "0"));
+        m = e && !strcmp(e, "0") ? WW_OFF : e && !strcmp(e, "soft") ? WW_SOFT : WW_PROT;
+        if (m == WW_SOFT && !rt_ww_mark) rt_ww_mark = plat_mem_alloc(WW_PAGES);   // lazy: a unit backed at its first mark
+        if (m == WW_SOFT && !rt_ww_mark) {
+            fprintf(stderr, "[host] ps5: no room for the soft write watch's marks\n");
+            abort();
+        }
+        fprintf(stderr, "[host] ps5: write watch %s (MKW_PS5_WRITE_WATCH)\n",
+                m == WW_OFF ? "off" : m == WW_SOFT ? "soft (stores mark their pages)" : "protection");
     }
-    return on;
+    return m;
+}
+
+// Guest memory written by the runtime or the kernel (a commit's zero pages, a pread, a recv, a poke): the soft watch's
+// mark, as a store of the game's code makes it. Nothing while the marks are not the watch.
+void ps5_ww_note(uint64_t addr, uint64_t n) {
+    if (!rt_ww_mark || !n || addr >= PS_LIMIT) return;
+    uint64_t end = addr + n < PS_LIMIT ? addr + n : PS_LIMIT;
+    for (uint64_t p = addr >> 12; p <= (end - 1) >> 12; p++) __atomic_store_n(&rt_ww_mark[p & (WW_PAGES - 1)], 1, __ATOMIC_RELEASE);
+}
+
+void ps5_ww_prepare(uint64_t addr, uint64_t n) { ps5_ww_note(addr, n); }   // before a kernel write
+
+// The soft watch's answer: the marked pages of the range (reset: cleared as they are reported). Untracked while off.
+static uint64_t ww_soft(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max, int reset) {
+    if (!max || !n) return 0;
+    if (ww_mode() != WW_SOFT || addr + n > PS_LIMIT) return UINT64_MAX;
+    uint64_t got = 0, p1 = (addr + n + PG - 1) / PG;
+    for (uint64_t p = addr >> 12; p < p1 && got < max;) {
+        if (!(p & 31) && p + 32 <= p1) {   // 32 marks at a load while none is set (most of a range at a query)
+            uint64_t w[4];
+            memcpy(w, &rt_ww_mark[p & (WW_PAGES - 1)], 32);
+            if (!(w[0] | w[1] | w[2] | w[3])) {
+                p += 32;
+                continue;
+            }
+        }
+        if (__atomic_load_n(&rt_ww_mark[p & (WW_PAGES - 1)], __ATOMIC_RELAXED) &&
+            (!reset || __atomic_exchange_n(&rt_ww_mark[p & (WW_PAGES - 1)], 0, __ATOMIC_ACQUIRE)))
+            pages[got++] = p * PG;
+        p++;
+    }
+    return got;
 }
 
 int plat_mem_reserve(uint64_t addr, uint64_t n, int watch) {
     if (!n || addr + n > PS_LIMIT) return 0;
-    watch = watch && ww_wanted();
+    watch = watch && ww_mode() == WW_PROT;
     vm_take();
     int ok = range_free(addr, n);
     uint64_t lo = addr & ~(KP - 1), hi = (addr + n + KP - 1) & ~(KP - 1), start = lo, end = hi;
@@ -487,6 +537,7 @@ int plat_mem_decommit(uint64_t addr, uint64_t n) {
             uint64_t p = k + i * PG;
             if (p >= addr && p < addr + n) memset((void *)(uintptr_t)p, 0, PG);
         }
+        ps5_ww_note(addr, n);   // zeroed or given back (soft write watch)
         apply(k);
     }
     plat_mutex_unlock(&vm_lock);
@@ -532,7 +583,8 @@ static int through(uint64_t addr, void *buf, size_t n, int write) {
             kprot((void *)(uintptr_t)k, KP, PROT_READ | PROT_WRITE);
         if (write) memcpy((void *)(uintptr_t)addr, buf, n);
         else memcpy(buf, (const void *)(uintptr_t)addr, n);
-        for (uint64_t k = addr & ~(KP - 1); k < addr + n && write; k += KP) ww_mark(k);
+        if (write && ww_mode() == WW_SOFT) ps5_ww_note(addr, n);
+        else for (uint64_t k = addr & ~(KP - 1); k < addr + n && write; k += KP) ww_mark(k);
         for (uint64_t k = addr & ~(KP - 1); k < addr + n; k += KP) apply(k);
     }
     plat_mutex_unlock(&vm_lock);
@@ -657,6 +709,7 @@ uint64_t plat_mem_loose_pages(uint64_t addr, uint64_t n) { (void)addr, (void)n; 
 // pages closed to writes again. A range that is not wholly watched is untracked.
 uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max, int reset) {
     if (!max || !n) return 0;
+    if (ww_mode() != WW_PROT) return ww_soft(addr, n, pages, max, reset);
     if (addr + n > PS_LIMIT) return UINT64_MAX;
     uint64_t got = 0, end = addr + n, run = 0, run_end = 0;
     int run_prot = 0;
@@ -761,6 +814,7 @@ static int in_lazy(uint64_t a);
 
 void ps5_mem_prepare_write(uint64_t a, uint64_t n) {
     if (!n) return;
+    ps5_ww_note(a, n);   // the kernel is about to write it: the soft write watch's mark
     early_hold(a, n);   // the early-read watch gives its pages over the buffer up first (frz_lock, then vm_lock)
     vm_take();
     for (uint64_t k = a & ~(KP - 1); k < a + n; k += KP) {

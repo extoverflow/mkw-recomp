@@ -370,8 +370,15 @@ void mem_untrap(uint64_t a, uint64_t n) {
 static struct { uint64_t lo, hi; } io[IO_N];
 static int io_lost;   // reads in flight past IO_N: no range is swapped while there are any
 
+#ifdef __PROSPERO__
+void ps5_ww_note(uint64_t addr, uint64_t n);   // platform/ps5_mem.c: the soft write watch's mark
+#endif
+
 void mem_io_begin(uint64_t a, uint64_t n) {
     mem_commit_range(a, n);
+#ifdef __PROSPERO__
+    ps5_ww_note(a, n);   // the kernel is about to write the range (recv, pread through a bounce buffer)
+#endif
     frz_take();
     thaw_range_locked(a, n, 2);
     int i = 0;
